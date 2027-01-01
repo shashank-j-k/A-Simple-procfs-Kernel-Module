@@ -1,0 +1,29 @@
+
+# Linux Kernel Module Build Files
+*.o
+*.ko
+*.mod
+*.mod.c
+*.order
+*.symvers
+.*.cmd
+.tmp_versions/
+
+# Python Cache Files
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Virtual Environments
+venv/
+.venv/
+
+# IDE and Editor Files
+.vscode/
+.idea/
+
+# Temporary and Backup Files
+*.log
+*.bak
+*~
+.DS_Store
