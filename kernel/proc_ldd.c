@@ -69,7 +69,7 @@ static struct proc_ops proc_ops_obj = {
 
 static int shashudon_module_init(void)
 {
-        proc_entry = proc_create("Shashudon_in_Linux", 0666, NULL, &proc_ops_obj);
+        proc_entry = proc_create("My_LKM_in_Linux", 0666, NULL, &proc_ops_obj);
 
         if(proc_entry == NULL)
         {
