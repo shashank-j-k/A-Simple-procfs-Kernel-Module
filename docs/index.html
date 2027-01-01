@@ -1,0 +1,1123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Inside the Kernel: /proc/My_LKM_in_Linux &amp; VFS Memory Visualizer</title>
+  <style>
+    :root {
+      --bg: #f5f0e6;
+      --paper: #fcf9f2;
+      --paper-2: #ede5d4;
+      --ink: #1b2430;
+      --muted: #5a6575;
+      --rule: #cfc3aa;
+      --brass: #b07d2b;
+      --brass-soft: rgba(176, 125, 43, 0.16);
+      --teal: #0f766e;
+      --teal-soft: rgba(15, 118, 110, 0.14);
+      --rust: #b4432c;
+      --rust-soft: rgba(180, 67, 44, 0.14);
+      --navy: #16324f;
+      --drawer-bg: #fffdf8;
+      --card-bg: #fffdf9;
+      --console-bg: #102033;
+      --console-fg: #f1ede2;
+      --badge-text: #f6e7c6;
+      --grid-line: rgba(22, 50, 79, 0.05);
+      --shadow-ink: rgba(22, 50, 79, 0.12);
+      --serif: Georgia, "Palatino Linotype", "Book Antiqua", serif;
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    html[data-theme="telegraph"] {
+      --bg: #0f1d29;
+      --paper: #172a3a;
+      --paper-2: #1f364a;
+      --ink: #e8eef2;
+      --muted: #9eb3c4;
+      --rule: #324f66;
+      --brass: #d4834f;
+      --brass-soft: rgba(212, 131, 79, 0.18);
+      --teal: #38b2ac;
+      --teal-soft: rgba(56, 178, 172, 0.16);
+      --rust: #e06d53;
+      --rust-soft: rgba(224, 109, 83, 0.18);
+      --navy: #76a9c9;
+      --drawer-bg: #132331;
+      --card-bg: #142534;
+      --console-bg: #0a131b;
+      --console-fg: #e2ecf2;
+      --badge-text: #fde7d2;
+      --grid-line: rgba(232, 238, 242, 0.05);
+      --shadow-ink: rgba(4, 10, 16, 0.45);
+    }
+
+    html[data-theme="oscilloscope"] {
+      --bg: #121413;
+      --paper: #1a1e1c;
+      --paper-2: #222825;
+      --ink: #e3ece6;
+      --muted: #95a89d;
+      --rule: #343d38;
+      --brass: #e5a93c;
+      --brass-soft: rgba(229, 169, 60, 0.16);
+      --teal: #4ade80;
+      --teal-soft: rgba(74, 222, 128, 0.14);
+      --rust: #fb7185;
+      --rust-soft: rgba(251, 113, 133, 0.16);
+      --navy: #86efac;
+      --drawer-bg: #151816;
+      --card-bg: #161a18;
+      --console-bg: #0b0d0c;
+      --console-fg: #bbf7d0;
+      --badge-text: #fef3c7;
+      --grid-line: rgba(74, 222, 128, 0.05);
+      --shadow-ink: rgba(0, 0, 0, 0.55);
+    }
+
+    html[data-theme="monograph"] {
+      --bg: #f4f6f8;
+      --paper: #ffffff;
+      --paper-2: #eef2f6;
+      --ink: #1f2933;
+      --muted: #52606d;
+      --rule: #cbd2d9;
+      --brass: #1d4ed8;
+      --brass-soft: rgba(29, 78, 216, 0.11);
+      --teal: #0f766e;
+      --teal-soft: rgba(15, 118, 110, 0.11);
+      --rust: #b91c1c;
+      --rust-soft: rgba(185, 28, 28, 0.11);
+      --navy: #1e3a8a;
+      --drawer-bg: #f8fafc;
+      --card-bg: #ffffff;
+      --console-bg: #111827;
+      --console-fg: #f3f4f6;
+      --badge-text: #eff6ff;
+      --grid-line: rgba(30, 58, 138, 0.045);
+      --shadow-ink: rgba(15, 23, 42, 0.1);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      background-color: var(--bg);
+      background-image:
+        linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+      background-size: 28px 28px;
+      color: var(--ink);
+      font-family: var(--sans);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* Header */
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 20px;
+      background: var(--paper);
+      border-bottom: 2px solid var(--navy);
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      box-shadow: 0 2px 10px var(--shadow-ink);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 280px; }
+    .brand-badge {
+      width: 42px; height: 42px; border-radius: 8px; flex-shrink: 0;
+      background: var(--navy); color: var(--badge-text);
+      border: 2px solid var(--brass);
+      display: grid; place-items: center;
+      font-family: var(--mono); font-weight: 700; font-size: 0.85rem;
+    }
+    .brand h1 { font-family: var(--serif); font-size: 1.05rem; font-weight: 700; color: var(--navy); }
+    .brand p { font-family: var(--mono); font-size: 0.72rem; color: var(--muted); margin-top: 2px; }
+
+    .header-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .theme-picker {
+      display: flex; align-items: center; gap: 6px;
+      background: var(--paper-2); border: 1px solid var(--rule);
+      border-radius: 8px; padding: 4px 8px;
+    }
+    .theme-picker label { font-family: var(--mono); font-size: 0.68rem; font-weight: 700; color: var(--muted); }
+    .theme-select {
+      background: var(--paper); color: var(--ink); border: 1px solid var(--navy);
+      border-radius: 6px; padding: 4px 8px; font-family: var(--mono); font-size: 0.72rem; font-weight: 600; cursor: pointer;
+    }
+
+    .mode-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+    .mode-btn {
+      font-family: var(--mono); font-size: 0.72rem; font-weight: 700;
+      padding: 7px 11px; border-radius: 8px;
+      border: 1px solid var(--rule); background: var(--paper-2); color: var(--ink);
+      cursor: pointer; transition: all 0.15s ease;
+    }
+    .mode-btn:hover { border-color: var(--brass); }
+    .mode-btn.active {
+      background: var(--navy); color: var(--badge-text); border-color: var(--brass);
+    }
+
+    /* Toolbar */
+    .toolbar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; padding: 10px 20px; background: var(--paper-2); border-bottom: 1px solid var(--rule);
+    }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .ctrl-btn {
+      font-family: var(--mono); font-size: 0.72rem; font-weight: 700;
+      padding: 6px 11px; border-radius: 7px; border: 1px solid var(--navy);
+      background: var(--paper); color: var(--ink); cursor: pointer; transition: all 0.15s ease;
+    }
+    .ctrl-btn:hover { background: var(--brass-soft); }
+    .ctrl-btn.primary { background: var(--brass); color: #fff; border-color: var(--brass); }
+    .step-badge {
+      font-family: var(--mono); font-size: 0.72rem; font-weight: 700;
+      color: var(--navy); padding: 4px 8px; background: var(--paper);
+      border: 1px solid var(--rule); border-radius: 6px;
+    }
+
+    /* Main Workspace */
+    .workspace {
+      display: grid; grid-template-columns: minmax(300px, 390px) minmax(0, 1fr);
+      gap: 14px; padding: 14px 20px; align-items: start;
+    }
+    @media (max-width: 1080px) { .workspace { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--paper); border: 1.5px solid var(--navy);
+      border-radius: 10px; overflow: hidden; min-width: 0;
+      box-shadow: 3px 3px 0 var(--shadow-ink);
+    }
+    .card-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 9px 12px; background: var(--paper-2); border-bottom: 1px solid var(--rule);
+      font-family: var(--mono); font-size: 0.72rem; font-weight: 700; color: var(--navy);
+    }
+    .card-body { padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+
+    .section-label {
+      font-family: var(--mono); font-size: 0.66rem; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted);
+    }
+    .code-block {
+      font-family: var(--mono); font-size: 0.71rem; line-height: 1.5;
+      background: var(--card-bg); border: 1px solid var(--rule); border-radius: 7px;
+      padding: 6px 0; overflow-x: auto; max-height: 280px; overflow-y: auto;
+    }
+    .code-line {
+      display: flex; align-items: flex-start; gap: 8px; padding: 3px 10px;
+      cursor: pointer; border-left: 3px solid transparent; transition: background 0.12s ease;
+    }
+    .code-line:hover { background: var(--paper-2); }
+    .code-line.active {
+      background: var(--brass-soft); border-left-color: var(--brass); font-weight: 700;
+    }
+    .ln { color: var(--muted); width: 22px; text-align: right; flex-shrink: 0; user-select: none; }
+    .code-text { white-space: pre-wrap; overflow-wrap: anywhere; flex: 1; }
+    .c-code-block { max-height: 260px; }
+    .code-line.c-active {
+      background: var(--teal-soft); border-left-color: var(--teal); font-weight: 700;
+    }
+
+    /* Memory Map */
+    .mem-map { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+    .zone {
+      border-radius: 10px; padding: 12px; border: 1.5px solid var(--navy);
+      background: var(--paper); min-width: 0; box-shadow: 3px 3px 0 var(--shadow-ink);
+    }
+    .zone-user { border-left: 5px solid var(--teal); }
+    .zone-kernel { border-left: 5px solid var(--brass); }
+    .zone-disk { border-left: 5px solid var(--rust); border-style: dashed; }
+    .zone-disk.disabled { opacity: 0.52; filter: grayscale(0.6); }
+    .zone-title {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 8px; margin-bottom: 10px; font-size: 0.74rem; font-weight: 800;
+      text-transform: uppercase; letter-spacing: 0.5px; color: var(--navy);
+    }
+    .backing-badge {
+      font-family: var(--mono); font-size: 0.62rem; font-weight: 700;
+      padding: 2px 6px; border-radius: 4px; background: var(--paper-2);
+      color: var(--muted); border: 1px solid var(--rule);
+    }
+
+    .boundary-line { display: flex; align-items: center; gap: 10px; margin: -2px 0; }
+    .boundary-line::before, .boundary-line::after { content: ""; flex: 1; height: 1.5px; background: var(--brass); }
+    .boundary-pill {
+      font-family: var(--mono); font-size: 0.67rem; font-weight: 700;
+      background: var(--navy); color: var(--badge-text); border: 1px solid var(--brass);
+      padding: 4px 12px; border-radius: 999px; transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+    .boundary-pill.active-pulse { box-shadow: 0 0 0 4px var(--brass-soft); transform: scale(1.03); }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
+    @media (max-width: 820px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } }
+
+    .mem-box {
+      background: var(--card-bg); border: 1px solid var(--rule); border-radius: 8px;
+      padding: 10px; transition: border-color 0.2s ease, box-shadow 0.2s ease; min-width: 0; overflow: hidden;
+    }
+    .mem-box.glow-user { border-color: var(--teal); box-shadow: 0 0 0 2px var(--teal-soft); }
+    .mem-box.glow-kernel { border-color: var(--brass); box-shadow: 0 0 0 2px var(--brass-soft); }
+    .mem-box.glow-disk { border-color: var(--rust); box-shadow: 0 0 0 2px var(--rust-soft); }
+    .mem-box h3 {
+      font-size: 0.71rem; font-weight: 700; text-transform: uppercase;
+      color: var(--navy); margin-bottom: 8px; display: flex; flex-wrap: wrap;
+      justify-content: space-between; align-items: center; gap: 6px;
+    }
+
+    table.vfs-table {
+      width: 100%; table-layout: fixed; border-collapse: collapse;
+      font-family: var(--mono); font-size: 0.68rem;
+    }
+    table.vfs-table th {
+      text-align: left; color: var(--muted); padding: 4px 5px;
+      border-bottom: 1px solid var(--rule);
+    }
+    table.vfs-table td {
+      padding: 5px; border-bottom: 1px dashed var(--rule);
+      vertical-align: top; overflow-wrap: anywhere; word-break: break-word;
+    }
+    tr.row-new { background: var(--teal-soft); }
+
+    .kv-list { display: flex; flex-direction: column; gap: 5px; font-family: var(--mono); font-size: 0.69rem; }
+    .kv-row {
+      display: flex; justify-content: space-between; gap: 8px;
+      padding: 4px 6px; border-radius: 5px; background: var(--paper-2);
+    }
+    .kv-row .k { color: var(--muted); flex-shrink: 0; }
+    .kv-row .v { color: var(--ink); font-weight: 700; text-align: right; overflow-wrap: anywhere; }
+    .kv-row .v.wiped { color: var(--rust); }
+    .kv-row .v.good { color: var(--teal); }
+    .kv-row .v.brass { color: var(--brass); }
+
+    /* Struct Inspector Buttons & Drawers */
+    .struct-trigger {
+      font-family: var(--mono); font-size: 0.66rem; font-weight: 700;
+      padding: 2px 7px; border-radius: 5px; cursor: pointer;
+      background: var(--brass-soft); color: var(--navy); border: 1px solid var(--brass);
+    }
+    .struct-trigger:hover { background: var(--brass); color: #fff; }
+    .struct-drawer {
+      margin-top: 8px; padding: 9px 10px; border-radius: 7px;
+      background: var(--drawer-bg); border: 1px solid var(--brass);
+      display: none; width: 100%; overflow-x: auto;
+    }
+    .struct-drawer.open { display: block; animation: drawerIn 0.18s ease; }
+    @keyframes drawerIn {
+      from { opacity: 0; transform: translateY(-3px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .struct-drawer-head {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      font-family: var(--mono); font-size: 0.68rem; font-weight: 700;
+      color: var(--brass); margin-bottom: 6px; padding-bottom: 4px;
+      border-bottom: 1px solid var(--rule);
+    }
+    .member-table {
+      width: 100%; table-layout: fixed; border-collapse: collapse;
+      font-family: var(--mono); font-size: 0.66rem;
+    }
+    .member-table th {
+      text-align: left; color: var(--muted); padding: 4px 5px;
+      border-bottom: 1px solid var(--rule);
+    }
+    .member-table th.col-type { width: 30%; }
+    .member-table th.col-name { width: 22%; }
+    .member-table th.col-role { width: 48%; }
+    .member-table td {
+      padding: 4px 5px; border-bottom: 1px dashed var(--rule);
+      vertical-align: top; overflow-wrap: anywhere; word-break: break-word;
+    }
+    .member-type { color: var(--teal); }
+    .member-name { color: var(--navy); font-weight: 700; }
+    .member-role { color: var(--muted); font-family: var(--sans); font-size: 0.67rem; line-height: 1.35; }
+
+    /* Console & Explanation */
+    .console {
+      font-family: var(--mono); font-size: 0.69rem; background: var(--console-bg); color: var(--console-fg);
+      border-radius: 7px; padding: 8px 10px; min-height: 70px; max-height: 130px;
+      overflow-y: auto; line-height: 1.5;
+    }
+    .log-line.dmesg { color: var(--brass); }
+    .log-line.sys { color: var(--muted); }
+    .log-line.out { color: var(--teal); }
+
+    .explain-panel {
+      margin: 0 20px 20px; background: var(--paper); border: 1.5px solid var(--navy);
+      border-radius: 10px; padding: 14px 16px; box-shadow: 3px 3px 0 var(--shadow-ink);
+    }
+    .explain-panel h2 { font-family: var(--serif); font-size: 1rem; color: var(--navy); margin-bottom: 6px; }
+    .explain-panel p { font-size: 0.85rem; line-height: 1.5; color: var(--ink); }
+    .gotcha {
+      margin-top: 8px; padding: 8px 10px; border-left: 3px solid var(--rust);
+      background: var(--rust-soft); border-radius: 4px; font-size: 0.78rem;
+    }
+
+    .struct-bar {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+      margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px dashed var(--rule);
+    }
+    .struct-bar span { font-family: var(--mono); font-size: 0.66rem; font-weight: 700; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <div class="brand">
+      <div class="brand-badge">VFS</div>
+      <div>
+        <h1>Inside the Kernel: /proc/My_LKM_in_Linux &amp; VFS Memory Visualizer</h1>
+        <p>Maurice J. Bach inspired tables · My_LKM.ko callbacks · Python read/write &amp; ext4 SSD comparison</p>
+      </div>
+    </div>
+    <div class="header-actions">
+      <div class="theme-picker">
+        <label for="theme-select">THEME</label>
+        <select id="theme-select" class="theme-select" onchange="setTheme(this.value)" aria-label="Choose visual theme">
+          <option value="blueprint">Brass Blueprint</option>
+          <option value="telegraph">Marine Telegraph</option>
+          <option value="oscilloscope">Oscilloscope Phosphor</option>
+          <option value="monograph">Clean Technical Monograph</option>
+        </select>
+      </div>
+      <div class="mode-tabs">
+        <button id="tab-proc-read" class="mode-btn active" onclick="switchMode('proc-read')">/proc Read Flow</button>
+        <button id="tab-proc-write" class="mode-btn" onclick="switchMode('proc-write')">/proc Write Flow</button>
+        <button id="tab-disk" class="mode-btn" onclick="switchMode('disk')">Normal SSD File</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="toolbar">
+    <div class="controls">
+      <button class="ctrl-btn" onclick="prevStep()">&larr; Prev</button>
+      <button class="ctrl-btn primary" onclick="nextStep()">Next &rarr;</button>
+      <button id="play-btn" class="ctrl-btn" onclick="togglePlay()">Auto-Play</button>
+      <button class="ctrl-btn" onclick="resetFlow()">Reset</button>
+      <span id="step-badge" class="step-badge">Step 1 / 6</span>
+    </div>
+    <div class="controls">
+      <button class="ctrl-btn" onclick="expandAllStructs()">Expand All Structs</button>
+      <button class="ctrl-btn" onclick="collapseAllStructs()">Collapse All</button>
+    </div>
+  </div>
+
+  <main class="workspace">
+    <!-- Left Code Pane -->
+    <section class="card">
+      <div class="card-head">
+        <span id="code-pane-title">Mode A: /proc Read Flow</span>
+        <span class="backing-badge">Click any line</span>
+      </div>
+      <div class="card-body">
+        <div class="section-label">Commands &amp; Python Script</div>
+        <div id="code-list" class="code-block"></div>
+
+        <div class="section-label" style="display:flex;justify-content:space-between;align-items:center;">
+          <span>Kernel Module C Code (My_LKM.c)</span>
+          <span class="backing-badge">Click callback lines</span>
+        </div>
+        <div id="c-code-list" class="code-block c-code-block"></div>
+
+        <div class="section-label">Live dmesg / Syscall Trace</div>
+        <div id="console-box" class="console"></div>
+      </div>
+    </section>
+
+    <!-- Right Memory Visualizer -->
+    <section class="mem-map">
+      <!-- User Space -->
+      <div class="zone zone-user">
+        <div class="zone-title">
+          <span>User Space (Python Process)</span>
+          <span class="backing-badge">Virtual Address Space · Ring 3</span>
+        </div>
+        <div class="grid-2">
+          <div id="box-fd" class="mem-box">
+            <h3>File Descriptor Table (u-area) <span class="backing-badge">Per-process</span></h3>
+            <table class="vfs-table">
+              <thead>
+                <tr>
+                  <th style="width:16%;">FD</th>
+                  <th style="width:44%;">Target</th>
+                  <th style="width:40%;">Pointer</th>
+                </tr>
+              </thead>
+              <tbody id="fd-tbody"></tbody>
+            </table>
+          </div>
+          <div id="box-ubuf" class="mem-box">
+            <h3>User Buffer / Python Objects <span class="backing-badge">DRAM · User</span></h3>
+            <div id="ubuf-kv" class="kv-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="boundary-line">
+        <span id="boundary-pill" class="boundary-pill">syscall boundary (user &harr; kernel)</span>
+      </div>
+
+      <!-- Kernel Space -->
+      <div class="zone zone-kernel">
+        <div class="zone-title">
+          <span>Kernel Space (Linux VFS &amp; procfs)</span>
+          <span class="backing-badge">RAM Only · Ring 0</span>
+        </div>
+
+        <div class="struct-bar">
+          <span>Inspect Struct Definitions:</span>
+          <button class="struct-trigger" data-struct="file" onclick="toggleStruct('file')">struct file</button>
+          <button class="struct-trigger" data-struct="inode" onclick="toggleStruct('inode')">struct inode</button>
+          <button class="struct-trigger" data-struct="proc_inode" onclick="toggleStruct('proc_inode')">struct proc_inode</button>
+        </div>
+
+        <div class="grid-3">
+          <div id="box-ft" class="mem-box">
+            <h3>
+              Open File Table
+              <button class="struct-trigger" data-struct="file" onclick="toggleStruct('file')">struct file</button>
+            </h3>
+            <div id="ft-kv" class="kv-list"></div>
+            <div id="drawer-file" class="struct-drawer"></div>
+          </div>
+
+          <div id="box-inode" class="mem-box">
+            <h3>
+              In-Core Inode Table
+              <span>
+                <button class="struct-trigger" data-struct="inode" onclick="toggleStruct('inode')">inode</button>
+                <button class="struct-trigger" data-struct="proc_inode" onclick="toggleStruct('proc_inode')">proc_inode</button>
+              </span>
+            </h3>
+            <div id="inode-kv" class="kv-list"></div>
+            <div id="drawer-inode" class="struct-drawer"></div>
+            <div id="drawer-proc_inode" class="struct-drawer"></div>
+          </div>
+
+          <div id="box-kbuff" class="mem-box">
+            <h3>Driver Buffer &amp; Callbacks <span class="backing-badge">kBuff[1024]</span></h3>
+            <div id="kbuff-kv" class="kv-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Disk / Page Cache Zone -->
+      <div id="zone-disk" class="zone zone-disk disabled">
+        <div class="zone-title">
+          <span>Storage &amp; Page Cache (ext4 / SSD)</span>
+          <span id="disk-badge" class="backing-badge">Bypassed for /proc</span>
+        </div>
+        <div id="disk-kv" class="kv-list"></div>
+      </div>
+    </section>
+  </main>
+
+  <section class="explain-panel">
+    <h2 id="explain-title">Step explanation</h2>
+    <p id="explain-body"></p>
+    <div id="explain-gotcha" class="gotcha" style="display:none;"></div>
+  </section>
+
+  <script>
+    const STRUCT_META = {
+      file: [
+        ["struct path", "f_path", "Links this open file to its dentry and mounted vfsmount."],
+        ["struct inode *", "f_inode", "Direct pointer to the in-core inode in the VFS cache."],
+        ["const struct file_operations *", "f_op", "Dispatch table for read, write, open, and release calls."],
+        ["atomic_long_t", "f_count", "Reference count of active file descriptors sharing this entry."],
+        ["unsigned int", "f_flags", "Open flags such as O_RDONLY, O_WRONLY, or O_NONBLOCK."],
+        ["fmode_t", "f_mode", "Internal read/write permission bits checked on every syscall."],
+        ["loff_t", "f_pos", "Current byte offset advanced by read/write callbacks."]
+      ],
+      inode: [
+        ["umode_t", "i_mode", "File type (regular/proc) and permission bits (e.g., 0644)."],
+        ["unsigned long", "i_ino", "Unique inode number within its owning filesystem."],
+        ["const struct file_operations *", "i_fop", "Default file operations copied into struct file on open()."],
+        ["loff_t", "i_size", "Logical size in bytes (0 for most synthetic procfs files)."],
+        ["struct address_space *", "i_mapping", "Points to page cache pages for disk-backed files."],
+        ["atomic_t", "i_count", "In-core reference count keeping this inode alive in RAM."]
+      ],
+      proc_inode: [
+        ["struct proc_dir_entry *", "pde", "Metadata node created by proc_create() in /proc."],
+        ["const struct proc_ops *", "proc_ops", "Custom proc_open, proc_read, and proc_write hooks."],
+        ["struct inode", "vfs_inode", "Embedded standard VFS inode returned to the kernel."]
+      ]
+    };
+
+    const KERNEL_C_CODE = [
+      '#include <linux/init.h>',
+      '#include <linux/module.h>',
+      '#include <linux/proc_fs.h>',
+      '',
+      '#define MAX_SIZE        1024',
+      '',
+      'MODULE_LICENSE("GPL");',
+      'MODULE_DESCRIPTION("Loadable Kernel Module with a procfs entry");',
+      'MODULE_AUTHOR("My_LKM");',
+      '',
+      'static char kBuff[MAX_SIZE] = "Hello from Kernel!!\\n";',
+      '',
+      '',
+      'static int proc_ldd_open(struct inode *pInode, struct file *fPtr)',
+      '{',
+      '        printk("proc_ldd_open\\n");',
+      '        return 0;',
+      '}',
+      '',
+      'static ssize_t  proc_ldd_read(struct file *fPtr, char *uBuff, size_t iSize, loff_t *pOffset)',
+      '{',
+      '        size_t iKSize = strlen(kBuff);',
+      '        unsigned long iValue = 0;',
+      '',
+      '        printk("proc_ldd_read\\n");',
+      '',
+      '        if(*pOffset >= iKSize)',
+      '        {',
+      '                return 0;',
+      '        }',
+      '',
+      '        iValue = copy_to_user(uBuff, kBuff, iKSize);',
+      '',
+      '        *pOffset += iKSize;',
+      '',
+      "        memset(kBuff, '\\0', sizeof(kBuff));",
+      '',
+      '        return iKSize;',
+      '}',
+      '',
+      'static ssize_t  proc_ldd_write(struct file *fPtr, const char *uBuff, size_t iSize, loff_t *pOffset)',
+      '{',
+      '        unsigned long iRet = 0;',
+      '',
+      '        printk("proc_ldd_write\\n");',
+      '',
+      '        if(*pOffset >= iSize)',
+      '                return 0;',
+      '',
+      '        if(iSize < MAX_SIZE - 1)',
+      '        {',
+      '                iRet = copy_from_user(kBuff, uBuff, iSize);',
+      '                *pOffset += iSize;',
+      '        }',
+      '',
+      '        printk("write Successful\\n");',
+      '',
+      '        return iSize;',
+      '}',
+      '',
+      'static struct proc_dir_entry *proc_entry = NULL;',
+      '',
+      'static struct proc_ops proc_ops_obj = {',
+      '        .proc_open = proc_ldd_open,',
+      '        .proc_read = proc_ldd_read,',
+      '        .proc_write = proc_ldd_write,',
+      '        };',
+      '',
+      '',
+      'static int My_LKM_module_init(void)',
+      '{',
+      '        proc_entry = proc_create("My_LKM_in_Linux", 0666, NULL, &proc_ops_obj);',
+      '',
+      '        if(proc_entry == NULL)',
+      '        {',
+      '                printk("My_LKM_module_init : error\\n");',
+      '                return -1;',
+      '        }',
+      '',
+      '        printk("[init]: My_LKM module loaded successfully\\n");',
+      '        return 0;',
+      '}',
+      '',
+      'static void My_LKM_module_deinit(void)',
+      '{',
+      '        proc_remove(proc_entry);',
+      '        printk("[exit]: My_LKM module removed successfully\\n");',
+      '}',
+      '',
+      'module_init(My_LKM_module_init);',
+      'module_exit(My_LKM_module_deinit);'
+    ];
+
+    const MODES = {
+      "proc-read": {
+        title: "Mode A: Python Read Flow (/proc/My_LKM_in_Linux)",
+        diskActive: false,
+        code: [
+          "# sudo insmod My_LKM.ko",
+          "def main():",
+          "    driver_handle = open('/proc/My_LKM_in_Linux')",
+          "    read_buffer_from_kernel = driver_handle.readline()",
+          "    print(read_buffer_from_kernel)",
+          "    driver_handle.close()",
+          "    return",
+          "",
+          "main()",
+          "# sudo rmmod My_LKM"
+        ],
+        steps: [
+          {
+            line: 0, cLines: [69, 71, 79], title: "1. insmod My_LKM.ko — Register /proc Entry (0666)",
+            body: "My_LKM_module_init() runs in Ring 0 and calls proc_create(\"My_LKM_in_Linux\", 0666, NULL, &proc_ops_obj). A RAM-only proc_dir_entry and synthetic inode are linked into procfs with world read/write permissions (0666) and no SSD blocks.",
+            gotcha: "Mode 0666 allows any user to read and write during testing. For production modules, restrict permissions (e.g., 0644 or 0600).",
+            boundary: "insmod → init_module() syscall", glow: ["inode", "kbuff"],
+            fd: [["0", "stdin", "tty"], ["1", "stdout", "tty"], ["2", "stderr", "tty"]],
+            ubuf: [["Process", "python3 (idle)"], ["read_buffer", "not allocated"]],
+            ft: null,
+            inode: [["Backing", "RAM-only (procfs)"], ["i_mode", "0666 (rw-rw-rw-)"], ["i_fop", "proc_file_ops"], ["proc_ops", "proc_ops_obj"]],
+            kbuff: [["kBuff[1024]", "\"Hello from Kernel!!\\n\"", "good"], ["Active cb", "My_LKM_module_init()"]],
+            disk: [["Status", "Not used — /proc lives strictly in kernel DRAM."]],
+            logs: [["dmesg", "[init]: My_LKM module loaded successfully"]]
+          },
+          {
+            line: 2, cLines: [13, 15, 16], title: "2. open('/proc/My_LKM_in_Linux') — Default O_RDONLY",
+            body: "Python defaults to mode='r' (O_RDONLY). The VFS allocates FD 3 in the process table, creates a struct file entry (f_pos=0, f_count=1), attaches the in-core inode, and invokes proc_ldd_open().",
+            gotcha: "",
+            boundary: "openat() syscall → proc_ldd_open()", glow: ["fd", "ft", "inode"],
+            fd: [["0", "stdin", "tty"], ["1", "stdout", "tty"], ["2", "stderr", "tty"], ["3", "/proc/My_LKM_in_Linux", "→ struct file*", true]],
+            ubuf: [["driver_handle", "TextIOWrapper(fd=3)"], ["Mode", "r (O_RDONLY)"]],
+            ft: [["f_mode", "O_RDONLY"], ["f_pos", "0"], ["f_count", "1"], ["f_op", "proc_ops_obj"]],
+            inode: [["Backing", "RAM-only (procfs)"], ["i_mode", "0666 (rw-rw-rw-)"], ["i_count", "2"], ["pde", "My_LKM_in_Linux"]],
+            kbuff: [["kBuff[1024]", "\"Hello from Kernel!!\\n\"", "good"], ["Active cb", "proc_ldd_open()"]],
+            disk: [["Status", "Not used — no SSD inode lookup."]],
+            logs: [["sys", "openat(AT_FDCWD, \"/proc/My_LKM_in_Linux\", O_RDONLY) = 3"], ["dmesg", "proc_ldd_open"]]
+          },
+          {
+            line: 3, cLines: [19, 24, 31, 33, 35, 37], title: "3. readline() — read() Syscall & copy_to_user()",
+            body: "Python's buffered reader calls read(3, buf, count). The kernel follows FD 3 → struct file → proc_ldd_read(), copies kBuff into user space via copy_to_user(), advances *pOffset (f_pos), and clears kBuff with memset(kBuff, '\\0', sizeof(kBuff)).",
+            gotcha: "Because proc_ldd_read() calls memset(kBuff, '\\0', sizeof(kBuff)), a second read won't see the message again.",
+            boundary: "read(3) → copy_to_user()", glow: ["ft", "kbuff", "ubuf"],
+            fd: [["0", "stdin", "tty"], ["1", "stdout", "tty"], ["2", "stderr", "tty"], ["3", "/proc/My_LKM_in_Linux", "→ struct file*"]],
+            ubuf: [["read_buffer", "\"Hello from Kernel!!\\n\"", "good"], ["Syscall", "read(3, buf, 8192) = 20"]],
+            ft: [["f_mode", "O_RDONLY"], ["f_pos", "0 → 20", "brass"], ["f_count", "1"], ["f_op", "proc_ops_obj"]],
+            inode: [["Backing", "RAM-only (procfs)"], ["i_count", "2"], ["proc_ops", "proc_ldd_read"]],
+            kbuff: [["kBuff[1024]", "cleared (\\0\\0\\0...)", "wiped"], ["Active cb", "proc_ldd_read()"]],
+            disk: [["Status", "Not used — generated live from kBuff in DRAM."]],
+            logs: [["sys", "read(3, \"Hello from Kernel!!\\n\", 8192) = 20"], ["dmesg", "proc_ldd_read"]]
+          },
+          {
+            line: 4, cLines: [], title: "4. print(read_buffer_from_kernel) — User Space stdout",
+            body: "Python writes the decoded string to FD 1 (stdout). No call is made to your /proc driver on this line.",
+            gotcha: "readline() preserves the trailing '\\n', so print() emits an extra blank line.",
+            boundary: "write(1, stdout)", glow: ["fd", "ubuf"],
+            fd: [["0", "stdin", "tty"], ["1", "stdout", "tty (active)", true], ["2", "stderr", "tty"], ["3", "/proc/My_LKM_in_Linux", "→ struct file*"]],
+            ubuf: [["stdout", "Hello from Kernel!!", "good"], ["FD 3", "still open (f_pos=20)"]],
+            ft: [["f_mode", "O_RDONLY"], ["f_pos", "20"], ["f_count", "1"], ["f_op", "proc_ops_obj"]],
+            inode: [["Backing", "RAM-only (procfs)"], ["i_count", "2"]],
+            kbuff: [["kBuff[1024]", "cleared (\\0\\0\\0...)", "wiped"], ["Active cb", "none"]],
+            disk: [["Status", "Not used."]],
+            logs: [["out", "Hello from Kernel!!"], ["sys", "write(1, \"Hello from Kernel!!\\n\\n\", 21) = 21"]]
+          },
+          {
+            line: 5, cLines: [], title: "5. driver_handle.close() — Release FD 3 & File Table Entry",
+            body: "Python calls close(3). FD 3 is removed from the process table, f_count drops from 1 to 0, and the kernel frees the struct file entry.",
+            gotcha: "Prefer 'with open(...) as driver_handle:' so close() still runs if an exception occurs.",
+            boundary: "close(3) syscall", glow: ["fd", "ft"],
+            fd: [["0", "stdin", "tty"], ["1", "stdout", "tty"], ["2", "stderr", "tty"]],
+            ubuf: [["driver_handle", "closed"], ["read_buffer", "\"Hello from Kernel!!\\n\""]],
+            ft: null,
+            inode: [["Backing", "RAM-only (procfs)"], ["i_count", "1 (still registered)"]],
+            kbuff: [["kBuff[1024]", "cleared (\\0\\0\\0...)", "wiped"], ["Active cb", "none"]],
+            disk: [["Status", "Not used."]],
+            logs: [["sys", "close(3) = 0"]]
+          },
+          {
+            line: 9, cLines: [83, 85, 86], title: "6. rmmod My_LKM — Remove /proc Entry",
+            body: "My_LKM_module_deinit() calls proc_remove(proc_entry), unlinking /proc/My_LKM_in_Linux and freeing the synthetic proc_dir_entry from RAM.",
+            gotcha: "",
+            boundary: "rmmod → delete_module() syscall", glow: ["inode", "kbuff"],
+            fd: [["0", "stdin", "tty"], ["1", "stdout", "tty"], ["2", "stderr", "tty"]],
+            ubuf: [["Process", "exited"]],
+            ft: null,
+            inode: null,
+            kbuff: [["kBuff[1024]", "module unloaded", "wiped"], ["Active cb", "My_LKM_module_deinit()"]],
+            disk: [["Status", "Not used."]],
+            logs: [["dmesg", "[exit]: My_LKM module removed successfully"]]
+          }
+        ]
+      },
+
+      "proc-write": {
+        title: "Mode B: Python Write Flow (/proc/My_LKM_in_Linux)",
+        diskActive: false,
+        code: [
+          "def main():",
+          "    user_buffer = input(\"Type your message : \")",
+          "    with open(\"/proc/My_LKM_in_Linux\", \"w\") as driver_handle:",
+          "        driver_handle.write(user_buffer + \"\\n\")",
+          "        driver_handle.close()",
+          "",
+          "    return",
+          "",
+          "if __name__ == \"__main__\":",
+          "    main()"
+        ],
+        steps: [
+          {
+            line: 1, cLines: [], title: "1. input(\"Type your message : \") — Read from stdin (FD 0)",
+            body: "Python reads your message from FD 0 (stdin) and stores it in user_buffer inside user-space DRAM. No kernel driver callback runs yet.",
+            gotcha: "",
+            boundary: "read(0, stdin)", glow: ["fd", "ubuf"],
+            fd: [["0", "stdin", "tty (active)", true], ["1", "stdout", "tty"], ["2", "stderr", "tty"]],
+            ubuf: [["user_buffer", "\"hi driver\"", "good"]],
+            ft: null,
+            inode: [["Backing", "RAM-only (procfs)"], ["i_mode", "0666 (rw-rw-rw-)"], ["pde", "My_LKM_in_Linux"]],
+            kbuff: [["kBuff[1024]", "waiting...", "brass"], ["Active cb", "none"]],
+            disk: [["Status", "Not used."]],
+            logs: [["sys", "read(0, \"hi driver\\n\", 1024) = 10"]]
+          },
+          {
+            line: 2, cLines: [13, 15, 16], title: "2. open(\"/proc/My_LKM_in_Linux\", \"w\") — O_WRONLY",
+            body: "Python opens /proc/My_LKM_in_Linux with O_WRONLY | O_CREAT | O_TRUNC. Because proc_create() used mode 0666, non-root users can open it for writing. The VFS maps FD 3 to a new struct file entry (f_pos=0, f_count=1) and calls proc_ldd_open().",
+            gotcha: "",
+            boundary: "openat(O_WRONLY) → proc_ldd_open()", glow: ["fd", "ft", "inode"],
+            fd: [["0", "stdin", "tty"], ["1", "stdout", "tty"], ["2", "stderr", "tty"], ["3", "/proc/My_LKM_in_Linux", "→ struct file*", true]],
+            ubuf: [["driver_handle", "TextIOWrapper(fd=3, mode='w')"], ["user_buffer", "\"hi driver\""]],
+            ft: [["f_mode", "O_WRONLY"], ["f_pos", "0"], ["f_count", "1"], ["f_op", "proc_ops_obj"]],
+            inode: [["Backing", "RAM-only (procfs)"], ["i_mode", "0666 (rw-rw-rw-)"], ["i_count", "2"], ["proc_ops", "proc_ldd_open"]],
+            kbuff: [["kBuff[1024]", "empty", "brass"], ["Active cb", "proc_ldd_open()"]],
+            disk: [["Status", "Not used."]],
+            logs: [["sys", "openat(AT_FDCWD, \"/proc/My_LKM_in_Linux\", O_WRONLY|O_CREAT|O_TRUNC) = 3"], ["dmesg", "proc_ldd_open"]]
+          },
+          {
+            line: 3, cLines: [40, 44, 49, 51, 52, 55], title: "3. driver_handle.write(user_buffer + \"\\n\") — copy_from_user()",
+            body: "Flushing the write buffer triggers write(3, \"hi driver\\n\", 10). The kernel invokes proc_ldd_write(), checks iSize < MAX_SIZE - 1 (1023), copies user bytes into kBuff via copy_from_user(), and advances *pOffset.",
+            gotcha: "Check copy_from_user()'s return value for -EFAULT and clear/NUL-terminate kBuff before writing so stale tail bytes don't remain.",
+            boundary: "write(3) → copy_from_user()", glow: ["ft", "kbuff", "ubuf"],
+            fd: [["0", "stdin", "tty"], ["1", "stdout", "tty"], ["2", "stderr", "tty"], ["3", "/proc/My_LKM_in_Linux", "→ struct file*"]],
+            ubuf: [["Payload", "\"hi driver\\n\" (10 bytes)", "good"], ["Syscall", "write(3, buf, 10) = 10"]],
+            ft: [["f_mode", "O_WRONLY"], ["f_pos", "0 → 10", "brass"], ["f_count", "1"], ["f_op", "proc_ops_obj"]],
+            inode: [["Backing", "RAM-only (procfs)"], ["proc_ops", "proc_ldd_write"]],
+            kbuff: [["kBuff[1024]", "\"hi driver\\n\"", "good"], ["Bounds", "iSize < MAX_SIZE - 1 (1023)"], ["Active cb", "proc_ldd_write()"]],
+            disk: [["Status", "Not used — stored directly in kernel DRAM kBuff."]],
+            logs: [["sys", "write(3, \"hi driver\\n\", 10) = 10"], ["dmesg", "proc_ldd_write"], ["dmesg", "write Successful"]]
+          },
+          {
+            line: 4, cLines: [], title: "4. driver_handle.close() — Context Manager Cleanup",
+            body: "Calling close() (and exiting the 'with' block) releases FD 3, decrements f_count to 0, and frees the struct file entry.",
+            gotcha: "The explicit close() inside a 'with' block is redundant because Python calls __exit__() automatically.",
+            boundary: "close(3) syscall", glow: ["fd", "ft"],
+            fd: [["0", "stdin", "tty"], ["1", "stdout", "tty"], ["2", "stderr", "tty"]],
+            ubuf: [["driver_handle", "closed"]],
+            ft: null,
+            inode: [["Backing", "RAM-only (procfs)"], ["i_count", "1"]],
+            kbuff: [["kBuff[1024]", "\"hi driver\\n\" (retained)", "good"], ["Active cb", "none"]],
+            disk: [["Status", "Not used."]],
+            logs: [["sys", "close(3) = 0"]]
+          }
+        ]
+      },
+
+      "disk": {
+        title: "Mode C: Normal Disk File (/home/user/notes.txt on ext4)",
+        diskActive: true,
+        code: [
+          "with open('/home/user/notes.txt', 'r') as f:",
+          "    line = f.readline()",
+          "    print(line)",
+          "# exited with block (close(3))"
+        ],
+        steps: [
+          {
+            line: 0, title: "1. open('/home/user/notes.txt', 'r') — Disk Inode Lookup",
+            body: "The VFS looks up notes.txt in the ext4 filesystem, loads its disk inode into the in-core inode table (with block extent pointers), and links FD 3 → struct file (O_RDONLY, f_pos=0).",
+            gotcha: "",
+            boundary: "openat() → ext4 lookup", glow: ["fd", "ft", "inode", "disk"],
+            fd: [["0", "stdin", "tty"], ["1", "stdout", "tty"], ["2", "stderr", "tty"], ["3", "/home/user/notes.txt", "→ struct file*", true]],
+            ubuf: [["f", "TextIOWrapper(fd=3)"]],
+            ft: [["f_mode", "O_RDONLY"], ["f_pos", "0"], ["f_count", "1"], ["f_op", "ext4_file_operations"]],
+            inode: [["Backing", "ext4 on NVMe/SSD"], ["i_ino", "140928"], ["i_size", "42 bytes"], ["i_mapping", "Page Cache"]],
+            kbuff: [["kBuff[1024]", "N/A (no custom driver)"], ["Active cb", "ext4_file_open()"]],
+            disk: [["Page Cache", "Cold miss on first read"], ["SSD Blocks", "Extents mapped for inode 140928"]],
+            logs: [["sys", "openat(AT_FDCWD, \"/home/user/notes.txt\", O_RDONLY) = 3"]]
+          },
+          {
+            line: 1, title: "2. f.readline() — Page Cache & SSD DMA Read",
+            body: "On a page cache miss, the kernel schedules an NVMe/SSD DMA read into a 4 KB page cache frame, then copies the bytes from Page Cache to Python's user buffer and advances f_pos.",
+            gotcha: "Subsequent reads of notes.txt hit the Page Cache in RAM until evicted.",
+            boundary: "read(3) → Page Cache ← SSD DMA", glow: ["ft", "disk", "ubuf"],
+            fd: [["0", "stdin", "tty"], ["1", "stdout", "tty"], ["2", "stderr", "tty"], ["3", "/home/user/notes.txt", "→ struct file*"]],
+            ubuf: [["line", "\"Normal file on SSD\\n\"", "good"]],
+            ft: [["f_mode", "O_RDONLY"], ["f_pos", "0 → 19", "brass"], ["f_count", "1"], ["f_op", "ext4_file_operations"]],
+            inode: [["Backing", "ext4 on NVMe/SSD"], ["i_mapping", "1 page cached (4 KB)"]],
+            kbuff: [["kBuff[1024]", "N/A"], ["Active cb", "generic_file_read_iter()"]],
+            disk: [["Page Cache", "WARM HIT (4 KB page loaded)"], ["SSD DMA", "Transferred 4096 bytes"]],
+            logs: [["sys", "read(3, \"Normal file on SSD\\n\", 8192) = 19"]]
+          },
+          {
+            line: 2, title: "3. print(line) — User Space stdout",
+            body: "Python prints the line to FD 1 (stdout).",
+            gotcha: "",
+            boundary: "write(1, stdout)", glow: ["fd", "ubuf"],
+            fd: [["0", "stdin", "tty"], ["1", "stdout", "tty (active)", true], ["2", "stderr", "tty"], ["3", "/home/user/notes.txt", "→ struct file*"]],
+            ubuf: [["stdout", "Normal file on SSD", "good"]],
+            ft: [["f_mode", "O_RDONLY"], ["f_pos", "19"], ["f_count", "1"]],
+            inode: [["Backing", "ext4 on NVMe/SSD"], ["i_mapping", "1 page cached"]],
+            kbuff: [["kBuff[1024]", "N/A"]],
+            disk: [["Page Cache", "Retained in RAM for reuse"]],
+            logs: [["out", "Normal file on SSD"]]
+          },
+          {
+            line: 3, title: "4. close(3) — Release FD 3",
+            body: "The 'with' block exits cleanly and closes FD 3, freeing the struct file entry while keeping the cached page in RAM.",
+            gotcha: "",
+            boundary: "close(3) syscall", glow: ["fd", "ft"],
+            fd: [["0", "stdin", "tty"], ["1", "stdout", "tty"], ["2", "stderr", "tty"]],
+            ubuf: [["f", "closed"]],
+            ft: null,
+            inode: [["Backing", "ext4 on NVMe/SSD"], ["i_count", "1 (cached)"]],
+            kbuff: [["kBuff[1024]", "N/A"]],
+            disk: [["Page Cache", "Still warm in kernel RAM"]],
+            logs: [["sys", "close(3) = 0"]]
+          }
+        ]
+      }
+    };
+
+    let currentMode = "proc-read";
+    let stepIndex = 0;
+    let playTimer = null;
+    const openStructs = { file: false, inode: false, proc_inode: false };
+
+    function escapeHtml(str) {
+      return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function setTheme(themeName) {
+      const valid = ["blueprint", "telegraph", "oscilloscope", "monograph"];
+      const chosen = valid.includes(themeName) ? themeName : "blueprint";
+      if (chosen === "blueprint") {
+        document.documentElement.removeAttribute("data-theme");
+      } else {
+        document.documentElement.setAttribute("data-theme", chosen);
+      }
+      const sel = document.getElementById("theme-select");
+      if (sel) sel.value = chosen;
+      try { localStorage.setItem("vfs_visualizer_theme", chosen); } catch (_) {}
+    }
+
+    function initTheme() {
+      let saved = "blueprint";
+      try { saved = localStorage.getItem("vfs_visualizer_theme") || "blueprint"; } catch (_) {}
+      setTheme(saved);
+    }
+
+    function switchMode(mode) {
+      stopPlay();
+      currentMode = mode;
+      stepIndex = 0;
+      document.querySelectorAll(".mode-btn").forEach(b => b.classList.remove("active"));
+      document.getElementById("tab-" + mode).classList.add("active");
+      render();
+    }
+
+    function jumpToLine(lineNum) {
+      const steps = MODES[currentMode].steps;
+      const idx = steps.findIndex(s => s.line === lineNum);
+      if (idx !== -1) {
+        stepIndex = idx;
+        render();
+      }
+    }
+
+    function jumpFromCLine(cLineNum) {
+      const currentSteps = MODES[currentMode].steps;
+      const inCurrent = currentSteps.findIndex(s => (s.cLines || []).includes(cLineNum));
+      if (inCurrent !== -1) {
+        stepIndex = inCurrent;
+        render();
+        return;
+      }
+      for (const modeKey of ["proc-read", "proc-write"]) {
+        const idx = MODES[modeKey].steps.findIndex(s => (s.cLines || []).includes(cLineNum));
+        if (idx !== -1) {
+          stopPlay();
+          currentMode = modeKey;
+          stepIndex = idx;
+          document.querySelectorAll(".mode-btn").forEach(b => b.classList.remove("active"));
+          document.getElementById("tab-" + modeKey).classList.add("active");
+          render();
+          return;
+        }
+      }
+    }
+
+    function nextStep() {
+      const max = MODES[currentMode].steps.length - 1;
+      if (stepIndex < max) stepIndex++; else stepIndex = 0;
+      render();
+    }
+
+    function prevStep() {
+      const max = MODES[currentMode].steps.length - 1;
+      if (stepIndex > 0) stepIndex--; else stepIndex = max;
+      render();
+    }
+
+    function resetFlow() {
+      stopPlay();
+      stepIndex = 0;
+      render();
+    }
+
+    function stopPlay() {
+      if (playTimer) {
+        clearInterval(playTimer);
+        playTimer = null;
+      }
+      const btn = document.getElementById("play-btn");
+      if (btn) btn.textContent = "Auto-Play";
+    }
+
+    function togglePlay() {
+      if (playTimer) {
+        stopPlay();
+      } else {
+        document.getElementById("play-btn").textContent = "Pause";
+        playTimer = setInterval(nextStep, 2200);
+      }
+    }
+
+    function toggleStruct(key) {
+      openStructs[key] = !openStructs[key];
+      renderStructDrawers();
+    }
+
+    function expandAllStructs() {
+      openStructs.file = true;
+      openStructs.inode = true;
+      openStructs.proc_inode = true;
+      renderStructDrawers();
+    }
+
+    function collapseAllStructs() {
+      openStructs.file = false;
+      openStructs.inode = false;
+      openStructs.proc_inode = false;
+      renderStructDrawers();
+    }
+
+    function renderKV(elId, rows) {
+      const el = document.getElementById(elId);
+      if (!rows) {
+        el.innerHTML = `<div class="kv-row"><span class="k">Status</span><span class="v wiped">Not allocated</span></div>`;
+        return;
+      }
+      el.innerHTML = rows.map(([k, v, cls]) =>
+        `<div class="kv-row"><span class="k">${escapeHtml(k)}</span><span class="v ${cls || ""}">${escapeHtml(v)}</span></div>`
+      ).join("");
+    }
+
+    function renderStructDrawers() {
+      const configs = [
+        { key: "file", title: "struct file (Open File Table)" },
+        { key: "inode", title: "struct inode (VFS In-Core)" },
+        { key: "proc_inode", title: "struct proc_inode (procfs)" }
+      ];
+      configs.forEach(cfg => {
+        const drawer = document.getElementById("drawer-" + cfg.key);
+        const isOpen = !!openStructs[cfg.key];
+        drawer.classList.toggle("open", isOpen);
+        if (!isOpen) { drawer.innerHTML = ""; return; }
+        const rows = STRUCT_META[cfg.key].map(([type, name, role]) =>
+          `<tr><td class="member-type">${escapeHtml(type)}</td><td class="member-name">${escapeHtml(name)}</td><td class="member-role">${escapeHtml(role)}</td></tr>`
+        ).join("");
+        drawer.innerHTML = `
+          <div class="struct-drawer-head">
+            <span>${cfg.title}</span>
+            <button class="struct-trigger" onclick="toggleStruct('${cfg.key}')">Close</button>
+          </div>
+          <table class="member-table">
+            <thead>
+              <tr>
+                <th class="col-type">Type</th>
+                <th class="col-name">Member</th>
+                <th class="col-role">Role / Purpose</th>
+              </tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>`;
+      });
+    }
+
+    function render() {
+      const mode = MODES[currentMode];
+      const step = mode.steps[stepIndex];
+
+      document.getElementById("code-pane-title").textContent = mode.title;
+      document.getElementById("step-badge").textContent = `Step ${stepIndex + 1} / ${mode.steps.length}`;
+
+      document.getElementById("code-list").innerHTML = mode.code.map((text, idx) => {
+        const isActive = idx === step.line;
+        return `<div class="code-line ${isActive ? "active" : ""}" onclick="jumpToLine(${idx})"><span class="ln">${idx + 1}</span><span class="code-text">${escapeHtml(text)}</span></div>`;
+      }).join("");
+
+      const activeCLines = step.cLines || [];
+      document.getElementById("c-code-list").innerHTML = KERNEL_C_CODE.map((text, idx) => {
+        const isActive = activeCLines.includes(idx);
+        return `<div class="code-line ${isActive ? "c-active" : ""}" onclick="jumpFromCLine(${idx})"><span class="ln">${idx + 1}</span><span class="code-text">${escapeHtml(text)}</span></div>`;
+      }).join("");
+
+      document.getElementById("fd-tbody").innerHTML = step.fd.map(([fd, target, ptr, isNew]) =>
+        `<tr class="${isNew ? "row-new" : ""}"><td>${escapeHtml(fd)}</td><td>${escapeHtml(target)}</td><td>${escapeHtml(ptr)}</td></tr>`
+      ).join("");
+
+      renderKV("ubuf-kv", step.ubuf);
+      renderKV("ft-kv", step.ft);
+      renderKV("inode-kv", step.inode);
+      renderKV("kbuff-kv", step.kbuff);
+      renderKV("disk-kv", step.disk);
+
+      const zoneDisk = document.getElementById("zone-disk");
+      zoneDisk.classList.toggle("disabled", !mode.diskActive);
+      document.getElementById("disk-badge").textContent = mode.diskActive ? "Active · ext4 + NVMe" : "Bypassed for /proc";
+
+      const pill = document.getElementById("boundary-pill");
+      pill.textContent = step.boundary;
+      pill.classList.remove("active-pulse");
+      void pill.offsetWidth;
+      pill.classList.add("active-pulse");
+
+      ["fd", "ubuf", "ft", "inode", "kbuff"].forEach(k => {
+        const box = document.getElementById("box-" + k);
+        box.classList.remove("glow-user", "glow-kernel", "glow-disk");
+      });
+      (step.glow || []).forEach(g => {
+        if (g === "fd" || g === "ubuf") document.getElementById("box-" + g).classList.add("glow-user");
+        else if (g === "ft" || g === "inode" || g === "kbuff") document.getElementById("box-" + g).classList.add("glow-kernel");
+        else if (g === "disk") zoneDisk.classList.add("glow-disk");
+      });
+
+      document.getElementById("console-box").innerHTML = (step.logs || []).map(([cls, msg]) =>
+        `<div class="log-line ${cls}">[${cls}] ${escapeHtml(msg)}</div>`
+      ).join("");
+
+      document.getElementById("explain-title").textContent = step.title;
+      document.getElementById("explain-body").textContent = step.body;
+      const gEl = document.getElementById("explain-gotcha");
+      if (step.gotcha) {
+        gEl.style.display = "block";
+        gEl.textContent = "Gotcha: " + step.gotcha;
+      } else {
+        gEl.style.display = "none";
+      }
+
+      renderStructDrawers();
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || e.target.tagName === "TEXTAREA")) return;
+      if (e.key === "ArrowRight") nextStep();
+      else if (e.key === "ArrowLeft") prevStep();
+    });
+
+    initTheme();
+    render();
+  </script>
+</body>
+</html>
