@@ -15,11 +15,13 @@ make
 ls
 sudo insmod proc_ldd.ko
 ls -l /proc/Shashudon_in_Linux
-sudo dmesg -w (this terminal will show the kernel buffer log)
+sudo dmesg -w
 
-->open two new terminals
-In terminal 1 : python3 ../user/read_proc.py
-In terminal 2 : python3 ../user/write_proc.py
+#open two new terminals
+#In terminal 1 : 
+python3 ../user/read_proc.py
+#In terminal 2 : 
+python3 ../user/write_proc.py
 
 sudo rmmod shashudon
 make clean
