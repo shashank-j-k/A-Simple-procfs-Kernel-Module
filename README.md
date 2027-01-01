@@ -1,4 +1,4 @@
-# `/proc/My_LKM_in_Linux` — Linux `procfs` Kernel Module & VFS Visualizer
+# Linux `procfs` Kernel Module & VFS Visualizer — `/proc/My_LKM_in_Linux` 
 
 A hands-on Linux kernel module (`proc_ldd.ko`), Python user-space test scripts, and a zero-dependency interactive HTML visualizer showing how user-space `open()`, `readline()`, and `write()` calls traverse the Linux VFS and kernel memory.
 
